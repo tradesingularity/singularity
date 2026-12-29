@@ -1,0 +1,6 @@
+.bust-stage { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+.scale { list-style: none; margin: 0; padding: 0; } .scale li { position: absolute; translate: calc(-100% - 14px) -50%; font-size: 16px; line-height: 1; color: #f3eee74d; } .scale li[data-is='gold'] { color: var(--gold); } .scale li[data-is='next'] { color: var(--marble); }
+@media (max-width: 960px) { .scale li { font-size: 13px; translate: calc(-100% - 7px) -50%; } }
+/* a head next to words fades into the page on every side */
+:is(.stage, .beside) .bust-stage { -webkit-mask: linear-gradient(90deg, #0000, #000 32%), linear-gradient(#000 80%, #0000); -webkit-mask-composite: source-in; mask: linear-gradient(90deg, #0000, #000 32%), linear-gradient(#000 80%, #0000); mask-composite: intersect; }
+@media (max-width: 960px) { :is(.stage, .beside) .bust-stage { -webkit-mask: linear-gradient(#000 76%, #0000); mask: linear-gradient(#000 76%, #0000); } }

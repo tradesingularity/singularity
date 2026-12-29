@@ -1,0 +1,180 @@
+# Everything of Singularity that is not the website, in one sealed machine at Phala: market, keeper, Hermes.
+# pack.sh fills in the number of the code and writes the finished file to out/. The finished file is what the chip measures,
+# so whoever knows it knows exactly which code runs: our code and Hermes by their SHA-256, all libraries by the lock files, the systems by their digests.
+# Values in ${...} come from .env.live and are encrypted before they leave the computer. They are not part of what the chip measures.
+
+x-code: &code |
+  set -eu
+  if [ ! -f "$$APP/.ok" ]; then
+    mkdir -p "$$APP"
+    node -e 'fetch(process.env.CODE_URL, { redirect: "error" }).then(async (r) => { if (!r.ok) throw new Error(r.status); require("fs").writeFileSync(process.env.APP + "/code.tar", Buffer.from(await r.arrayBuffer())); }).catch((x) => { console.error("The code can not be fetched:", x.message); process.exit(1); })'
+    echo "$$CODE_SHA256  $$APP/code.tar" | sha256sum -c -
+    tar -xf "$$APP/code.tar" -C "$$APP" --no-same-owner
+    cd "$$APP/server"
+    npm ci --omit=dev --ignore-scripts --no-audit --no-fund
+    touch "$$APP/.ok"
+  fi
+  cd "$$APP/server"
+  exec "$$@"
+
+x-node: &node
+  image: node:26.15.0-trixie-slim@sha256:d1bc497dd8ceb2b022365a924f667bca16d1cfe64079911ede70f426a8346818
+  entrypoint: [sh, -c, *code, start]
+  restart: always
+  init: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  mem_limit: 640m
+  pids_limit: 200
+  logging: &logging { driver: json-file, options: { max-size: 5m, max-file: "3" } }
+
+x-python: &python
+  image: ghcr.io/astral-sh/uv:python3.14-trixie-slim@sha256:e77ac878fd4efce2e1def4c187ce5c96b81ad57ef7a744adb29e668650479e02
+  logging: *logging
+
+x-code-is: &code-is
+  CODE_URL: https://tradesingularity.com/code/CODE_SHA256_HERE.tar
+  CODE_SHA256: CODE_SHA256_HERE
+
+services:
+  # gives the two folders with data to the two users who may write there, then ends
+  owners:
+    <<: *python
+    entrypoint: [sh, -c, "chown 1000:1000 /market && chown 10001:10001 /minds"]
+    network_mode: none
+    volumes: ["market:/market", "minds:/minds"]
+
+  # the only part that the internet can reach
+  market:
+    <<: *node
+    command: [node, src/app/main.ts]
+    user: "1000:1000"
+    depends_on: { owners: { condition: service_completed_successfully } }
+    networks: [open]
+    ports: ["4730:4730"]
+    volumes: ["market:/data"]
+    environment:
+      <<: *code-is
+      APP: /home/node/app
+      NODE_ENV: production
+      PORT: "4730"
+      HOST: 0.0.0.0
+      DATA_DIR: /data
+      PUBLIC_URL: https://tradesingularity.com/api
+      SITE: https://tradesingularity.com
+      KEEPER: http://keeper:4731
+      PROXIES: "1"
+      PAUSE: "3000"
+      REST: "25000"
+      RPC_URL: ${RPC_URL}
+      CENTER_WALLET: ${CENTER_WALLET}
+      FRONT_KEY: ${FRONT_KEY}
+      GO_LIVE: ${GO_LIVE}
+
+  # holds the keys. Only this part can talk to the chip, and nobody can give it an order
+  keeper:
+    <<: *node
+    command: [node, src/keeper/main.ts]
+    networks: [open, inside]
+    volumes: ["/var/run/dstack.sock:/var/run/dstack.sock", "keeper:/srv/data"]
+    environment:
+      <<: *code-is
+      APP: /srv/app
+      NODE_ENV: production
+      PORT: "4731"
+      HOST: 0.0.0.0
+      DATA_DIR: /srv/data
+      MARKET: http://market:4730
+      PAGES: https://tradesingularity.com/api
+      MIND_DOOR: http://hermes:4733
+      MIND_BACK: http://keeper:4732/v1
+      MIND_URL: https://inference.phala.com/v1
+      MIND_MODEL: qwen/qwen4-35b-a3b
+      MIND_KEY: ${MIND_KEY}
+      FRONT_KEY: ${FRONT_KEY}
+      RPC_URL: ${RPC_URL}
+      RPC_URL_2: ${RPC_URL_2}
+      GO_LIVE: ${GO_LIVE}
+
+  # fetches Hermes Agent and its libraries, checks them, then ends. The folder has the number of the code in its name, so new code always starts with an empty one
+  hermes-setup:
+    <<: *python
+    environment:
+      <<: *code-is
+      HERMES_URL: https://github.com/NousResearch/hermes-agent/archive/4f19896848cf7d09d934ec99c12f1c2e6c7de6ec.tar.gz
+      HERMES_SHA256: 8e5a4fdef02caf52cef7107f350423062c0f6b94d73b01abf0cf4fa74a623775
+      UV_PROJECT_ENVIRONMENT: /mind/venv
+      UV_LINK_MODE: copy
+      UV_NO_CACHE: "1"
+    volumes: ["mind:/mind"]
+    entrypoint:
+      - sh
+      - -c
+      - |
+        set -eu
+        [ -f /mind/.ok ] && exit 0
+        cat > /tmp/get.py <<'PY'
+        import gzip, hashlib, os, shutil, sys, tarfile, time, urllib.request
+        def get(url, want, to, top):
+            # the number is the one of the unpacked archive: that one is the same whoever packed it
+            for wait in (15, 30, 60, 120, 240, 0):
+                try:
+                    with urllib.request.urlopen(url, timeout=120) as r, open('/tmp/a', 'wb') as f: shutil.copyfileobj(r, f)
+                    break
+                except OSError as x:
+                    if not wait: raise
+                    print(f'{url}: {x}. Again in {wait} seconds', flush=True); time.sleep(wait)
+            packed = open('/tmp/a', 'rb').read(2) == b'\x1f\x8b'; h = hashlib.sha256()
+            with (gzip.open if packed else open)('/tmp/a', 'rb') as f:
+                while part := f.read(1 << 20): h.update(part)
+            if h.hexdigest() != want: sys.exit(f'{url} is not what it should be: {h.hexdigest()}')
+            with tarfile.open('/tmp/a') as t:
+                t.extractall('/mind/new', filter='data')
+            os.replace(f'/mind/new/{top}', to) if top else os.replace('/mind/new', to)
+        for old in ('/mind/new', '/mind/app', '/mind/hermes', '/mind/venv'): shutil.rmtree(old, ignore_errors=True)
+        get(os.environ['CODE_URL'], os.environ['CODE_SHA256'], '/mind/app', '')
+        get(os.environ['HERMES_URL'], os.environ['HERMES_SHA256'], '/mind/hermes', 'hermes-agent-4f19896848cf7d09d934ec99c12f1c2e6c7de6ec')
+        PY
+        python3 /tmp/get.py
+        cd /mind/hermes
+        uv sync --frozen --no-dev --no-install-project --no-build --no-managed-python --python /usr/local/bin/python3
+        echo /mind/hermes > "$$(/mind/venv/bin/python -c 'import site; print(site.getsitepackages()[0])')/hermes.pth"
+        # later nothing may write here, so Python gets its quick versions of all files now
+        /mind/venv/bin/python -m compileall -q -x '/(tests|web|apps|ui-tui|optional-skills)/' /mind/venv/lib /mind/hermes || true
+        touch /mind/.ok
+
+  # one thought at a time. No internet, no key, not root, nothing to write but the memory of the coins. It can reach the keeper and nothing else
+  hermes:
+    <<: *python
+    entrypoint: [/mind/venv/bin/python, /mind/app/mind/door.py]
+    user: "10001:10001"
+    depends_on: { owners: { condition: service_completed_successfully }, hermes-setup: { condition: service_completed_successfully } }
+    restart: always
+    init: true
+    networks: [inside]
+    read_only: true
+    tmpfs: ["/tmp:size=16m"]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 640m
+    pids_limit: 200
+    volumes: ["mind:/mind:ro", "minds:/minds"]
+    environment:
+      PORT: "4733"
+      HOST: 0.0.0.0
+      HOMES: /minds
+      MODEL_URL: http://keeper:4732/v1
+
+networks:
+  open: {}
+  # no way out, and also no way to the machine around it. That last line needs Docker 28 or newer
+  inside:
+    internal: true
+    driver_opts: { com.docker.network.bridge.gateway_mode_ipv4: isolated }
+
+volumes:
+  market: {}
+  # only the public address of the keeper, to notice when the keys change
+  keeper: {}
+  minds: {}
+  mind: { name: mind-CODE_SHA256_HERE }

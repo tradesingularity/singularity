@@ -1,0 +1,23 @@
+[package]
+name = "merge"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[features]
+no-entrypoint = []
+
+[dependencies]
+solana-program = "=3.0.0"
+
+[profile.release]
+overflow-checks = true
+lto = "fat"
+codegen-units = 1
+opt-level = "z"
+
+[lints.rust]
+unexpected_cfgs = { level = "allow" }

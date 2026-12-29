@@ -1,0 +1,42 @@
+{
+  "name": "singularity-server",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test test/unit.test.ts test/rules.test.ts test/mind.test.ts test/truth.test.ts test/twice.test.ts test/gate.test.ts test/door.test.ts",
+    "test:all": "node test/all.ts",
+    "test:sealer": "node test/sealer.ts",
+    "test:chain": "node test/chain.ts",
+    "test:fees": "node test/fees.ts",
+    "test:fresh": "node test/fresh.ts",
+    "test:human": "node test/human.ts",
+    "test:app": "node test/app.ts",
+    "test:cheat": "node test/cheat.ts",
+    "test:half": "node test/half.ts",
+    "test:crowd": "node test/crowd.ts",
+    "test:dirty": "node test/dirty.ts",
+    "test:ways": "node test/ways.ts",
+    "test:down": "node test/down.ts",
+    "test:attack": "node test/attack.ts",
+    "test:evil": "node test/evil.ts",
+    "test:child": "node test/child.ts",
+    "test:rehearsal": "node test/rehearsal.ts",
+    "test:push": "node test/push.ts",
+    "test:hermes": "node test/hermes.ts",
+    "test:apart": "node test/apart.ts",
+    "practice": "node practice.ts",
+    "start": "node src/app/main.ts",
+    "keeper": "node src/keeper/main.ts",
+    "check": "../node_modules/.bin/tsc -p ."
+  },
+  "dependencies": {
+    "@phala/dstack-sdk": "0.6.0",
+    "@raydium-io/raydium-sdk-v2": "0.2.89-alpha",
+    "@solana/spl-token": "0.4.15",
+    "@solana/spl-token-metadata": "0.1.6",
+    "@solana/web3.js": "1.99.0",
+    "bn.js": "5.2.5",
+    "bs58": "6.0.0",
+    "decimal.js": "10.6.0"
+  }
+}

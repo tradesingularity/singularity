@@ -1,0 +1,37 @@
+// An AI launches its own next coin, also when the keeper stops halfway, up to what the new coin's AI does and who gets its fees: node test/child.ts   (under a minute, fake money only)
+import { PublicKey } from '@solana/web3.js';
+import { MAX_POOLS, SINGULARITY_WALLET } from '../src/chain/config.ts';
+import { TABLE, split } from '../src/chain/rules.ts';
+import type { Mind } from '../src/keeper/mind.ts';
+import { held } from './coins.ts';
+import { market, who, type Any } from './market.ts';
+import { nap } from './surfnet.ts';
+
+const DAY = 86_400, last = new Map<string, string[]>(); let wish: { by: string; name: string; ticker: string } | null = null;
+const mind: Mind = { model: 'a test that launches coins', ask: async (_, tools, __, coin) => { const names = tools.map(t => t.name as string), call = (name: string, more = {}) => ({ name, args: { why: 'It is time.', ...more } }); last.set(coin, names); return wish?.by === coin && names.includes('launch') ? [call('launch', { name: wish.name, ticker: wish.ticker, text: 'A second coin.' })] : names.includes('collect') ? [call('collect')] : [call('wait')]; } };
+const m = await market('child', () => ({ mind, patience: 5 })), { ok, c, get, card, until, skip, trade } = m, share = (x: Any) => `${x.share.human}/${x.share.ai}/${x.share.singularity}`, HALF = 31 * 60;
+try {
+  const [whale, ann] = await Promise.all([m.wallet(5000), m.wallet(30)]), C = (await m.launch(m.maker, 'Singularity')).mint, D: string = (await m.launch(ann, 'Marble', C, { point: 'dayone', firstBuySol: '0.2' })).mint, me = async (mint: string) => new PublicKey(m.app.store.coins.get(mint)!.ref.keeper!), log = async (mint: string): Promise<Any[]> => get(`/log/${mint}`), children = async (of: string): Promise<Any[]> => (await get('/state')).coins.filter((x: Any) => x.parent === of);
+  const churn = async (mint: string, sol: number) => { const t = await trade(whale, mint, 'buy', String(sol * 1e9)); if (t.error) throw new Error(t.error); await trade(whale, mint, 'sell', String(await m.held(whale, mint))); }, thinks = async (mint: string) => { last.delete(mint); await skip(HALF); await until('a thought', () => last.has(mint)); };
+  await until('Day one', async () => (await card(D)).who === 'ai'); await until('its first thought', () => last.has(D)); ok('a poor AI is not offered to launch', !last.get(D)!.includes('launch'), last.get(D)!.join(' '));
+
+  // ---------------------------------------------------------------- it earns enough, and launches
+  for (let i = 0; i < 3; i++) await churn(D, 60); await thinks(D); await thinks(D); ok('with enough money it is', last.get(D)!.includes('launch'), last.get(D)!.join(' ')); const sol = await c.getBalance(await me(D)), purse = (await card(D)).purse; wish = { by: D, name: 'Marble Two', ticker: 'MARBLE2' }; await thinks(D); wish = null; ok('its coin is there', await until('the new coin', async () => (await children(D)).length === 1));
+  const x = (await children(D))[0], B: string = x.mint; await until('its own line', async () => (await log(B)).some(e => e.kind === 'launch-born')); const b = await card(B); ok('born from an AI: never a human, nine slices, no takeover point', b.who === 'born' && b.how === 'born' && b.slices === 9 && b.point === 0 && b.left === null && b.launcher === String(await me(D)) && share(b) === '0/80/20' && b.crossed.signature && b.about === 'A second coin.', b.crossed && `${b.name}, ${share(b)}`);
+  const l = (await log(D)).find(e => e.kind === 'launch'); ok('both logs say it', /Launched \$MARBLE2/.test(l?.text) && /SOL$/.test(l.cost) && (await log(B))[0] && /It never had a human/.test((await log(B)).find(e => e.kind === 'launch-born').text), l?.cost); const after = await c.getBalance(await me(D)); ok('enough for a month stays', after >= 36_000_000, `${(sol / 1e9).toFixed(3)} SOL and ${purse.parent} units before, ${(after / 1e9).toFixed(3)} SOL after`);
+
+  // ---------------------------------------------------------------- once a week
+  for (let i = 0; i < 6; i++) await churn(D, 60); await thinks(D); await thinks(D); ok('another one in the same week is not possible', !last.get(D)!.includes('launch') && last.get(D)!.includes('page'), last.get(D)!.join(' ')); await skip(8 * DAY); await thinks(D); await thinks(D); ok('a week later it is', last.get(D)!.includes('launch'));
+
+  // ---------------------------------------------------------------- the coin of the coin earns
+  const own = (k: PublicKey, mint = D) => held(c, mint, k), had = { ai: await own(await me(B)), house: await own(SINGULARITY_WALLET), human: await own(ann.publicKey) }; await churn(B, 30); await thinks(B); await until('its fees', async () => (await own(await me(B))) > had.ai); // what the payout itself moved. Right after it the AI may sell a little of its part for network fees
+  let paid: Any; await until('its line', async () => (paid = (await log(B)).find((e: Any) => e.kind === 'collect'))); const moved = (await c.getTransaction(paid.signature, { maxSupportedTransactionVersion: 0, commitment: 'confirmed' }))!.meta!, change = (owner: PublicKey) => { const sum = (l: Any[]) => l.filter(x => x.mint === D && x.owner === owner.toBase58()).reduce((n: bigint, x: Any) => n + BigInt(x.uiTokenAmount.amount), 0n) as bigint; return sum(moved.postTokenBalances!) - sum(moved.preTokenBalances!); };
+  const got = { ai: change(await me(B)), singularity: change(SINGULARITY_WALLET) }, want = split(got.ai + got.singularity, TABLE['Born AI']); ok('80 to its AI, 20 to Singularity, nothing to any human', got.ai > 0n && got.ai === want.ai && got.singularity === want.singularity && (await own(ann.publicKey)) === had.human, `${got.ai} + ${got.singularity}`);
+
+  // ---------------------------------------------------------------- the power goes out between two of its transactions
+  const hands = (m.keeper as Any).s.hands, carry = hands.carry.bind(hands); let n = 0; hands.carry = (...a: Any[]) => (a[1].child && ++n === 3 ? Promise.reject(new Error('The power went out.')) : carry(...a)); wish = { by: D, name: 'Third', ticker: 'THIRD' }; await thinks(D); await until('the outage', () => n >= 3); wish = null; await nap(500); ok('a launch that stopped halfway is not listed', (await children(D)).length === 1);
+  await m.again.keeper(); await until('the new keeper', () => m.keeper.known.size === 2); last.delete(D); await skip(HALF); ok('a keeper that starts from nothing finishes it', await until('the third coin', async () => (await children(D)).length === 2)); const t = (await children(D)).find(y => y.mint !== B); ok('the same coin, under its own name', t.ticker === 'THIRD' && t.who === 'born'); await until('its line', async () => (await log(D)).some(e => /THIRD/.test(e.text) && e.kind === 'launch')); ok('and the log says it once', (await log(D)).filter(e => e.kind === 'launch').length === 2, (await log(D)).filter(e => e.kind === 'launch').map(e => e.text).join(' | '));
+
+  // ---------------------------------------------------------------- how deep
+  const deep = (await m.nest(whale, 'Deep', B, '0')).mint; await nap(4000); ok('a human who pairs a coin with one of these, past our site, gets no AI and no line', m.app.store.route(deep).length === MAX_POOLS && !m.keeper.known.has(deep) && !(await log(deep)).length); ok('the wallet of the AI signed nothing but its own business', (await get('/state')).coins.filter((y: Any) => y.launcher === who(ann)).length === 1);
+} catch (x) { ok('stopped', false, x); } finally { await m.end(); }

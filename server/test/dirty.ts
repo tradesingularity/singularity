@@ -1,0 +1,56 @@
+// Dirty tricks against single people, and a server that starts again at the wrong moment: node test/dirty.ts   (under a minute, fake money only)
+import { Connection, PublicKey, SendTransactionError, SystemProgram, TransactionInstruction, TransactionMessage, VersionedTransaction } from '@solana/web3.js';
+import { createBurnInstruction } from '@solana/spl-token';
+import { shape, guarded } from '../src/app/http.ts';
+import { loadRoute } from '../src/chain/pool.ts';
+import { quote } from '../src/chain/trade.ts';
+import { COIN_PROGRAM, ataOf } from '../src/chain/tx.ts';
+import { market, read, sign, who, write, type Any } from './market.ts';
+import { nap } from './surfnet.ts';
+
+const m = await market('dirty'), { ok, c, app, maker, post } = m;
+try {
+  const [crook, ann, bob] = [await m.wallet(60), await m.wallet(60), await m.wallet(60)], C = (await m.launch(maker, 'Middle')).mint, E = (await m.launch(ann, 'Ember', C, { firstBuySol: '1' })).mint, K = (await m.nest(ann, 'Kelp', E)).mint; ok('three coins in a row', await m.listed(K));
+  const dust = (list: PublicKey[]) => m.own(crook, list.map(toPubkey => SystemProgram.transfer({ fromPubkey: crook.publicKey, toPubkey, lamports: 890_880 }))), at = (mint: string) => ataOf(new PublicKey(mint), bob.publicKey), raw = app.http as Any;
+
+  // ---------------------------------------------------------------- somebody burns a coin before the server has seen the launch
+  { const l = await m.prepare(ann, 'Burned', C, { firstBuySol: '1' }), ref = m.plan(l.mint); for (const t of m.all(l, ann)) { ok('straight to the network', !(await m.push(t))); await m.slots(); } const mint = new PublicKey(l.mint);
+    ok('one unit is burned', !(await m.own(ann, [createBurnInstruction(ataOf(mint, ann.publicKey), mint, ann.publicKey, 1n, [], COIN_PROGRAM)])) && (await c.getTokenSupply(mint)).value.amount === '999999999999999'); app.store.sent(l.mint, ref.position);
+    let there = false; for (let i = 0; i < 40 && !there; i++) { await nap(300); there = await m.listed(l.mint); } ok('and the coin is listed all the same', there); }
+
+  // ---------------------------------------------------------------- a little SOL on the addresses of somebody's future accounts
+  { await m.trade(bob, K, 'buy', '1000000000'); const mine = await m.held(bob, K); ok('bob holds the outer coin', mine > 0n); ok('dust on his accounts for the coins in between', !(await dust([at(C), at(E)])));
+    const s = await m.trade(bob, K, 'sell', String(mine)); ok('he can still sell', s.signature && !(await m.held(bob, K)), s.error); const sun = (await m.nest(ann, 'Sun', E)).mint; await dust([at(C), at(E), at(sun)]);
+    const b = await m.trade(bob, sun, 'buy', '1000000000'); ok('he can still buy', b.signature && (await m.held(bob, sun)) > 0n, b.error); await dust([at(E)]); await dust([at(C)]); const l = await m.launch(bob, 'Moon', C, { firstBuySol: '1' }); ok('and he can still launch', l.coin?.parent === C, l.error); }
+
+  // ---------------------------------------------------------------- the same steps, but on other accounts
+  { const [l, d] = [await m.prepare(crook, 'Real', C), await m.prepare(crook, 'Decoy', C)], swap = (from: string, to: string) => { const tx = read(l.transactions[0]), i = tx.message.staticAccountKeys.findIndex(k => k.toBase58() === from); if (i < 0) throw new Error('not in there'); tx.message.staticAccountKeys[i] = new PublicKey(to); return tx; };
+    const tx = swap(m.plan(l.mint).pool, m.plan(d.mint).pool), r = await post('/send', { transactions: sign([write(tx)], crook) }); ok('a launch that opens another pool is not signed', /changed something/.test(r.error), r.error);
+    const t = read((await m.build(bob, K, 'buy', '1000000000')).transaction), tables = await Promise.all(t.message.addressTableLookups.map(async x => (await c.getAddressLookupTable(x.accountKey)).value!)), steps = TransactionMessage.decompile(t.message, { addressLookupTableAccounts: tables }), guard = new TransactionInstruction({ programId: new PublicKey('L2TExMFKdjpN9kozasaurPirfHy9P8sbXoAN1qA3S95'), keys: [{ pubkey: bob.publicKey, isSigner: false, isWritable: false }], data: Buffer.from([9]) });
+    const again = (list: TransactionInstruction[]) => shape(new VersionedTransaction(new TransactionMessage({ ...steps, instructions: list }).compileToV0Message(tables))); ok('a wallet that packs it again with its own safety check is fine', guarded(shape(t), again([...steps.instructions, guard])) && guarded(shape(t), again([guard, ...steps.instructions])));
+    const other = steps.instructions.map(ix => new TransactionInstruction({ ...ix, keys: ix.keys.map(k => (k.pubkey.equals(at(K)) ? { ...k, pubkey: ataOf(new PublicKey(K), crook.publicKey) } : k)) })); ok('one that sends the coins to somebody else is not', !guarded(shape(t), again(other))); }
+
+  // ---------------------------------------------------------------- filling the server up
+  { const l = await m.prepare(crook, 'Junk', C), [a, b, d] = sign(l.transactions, crook), from = Date.now(), tries = await Promise.all([[d], [b], [b, d], [a, d], [b, a, d]].map(transactions => post('/send', { transactions }))); ok('a launch without its first step, or out of order, is not even tried, and nothing is kept for it', tries.every(r => /from its first transaction on/.test(r.error)) && Date.now() - from < 1500 && app.store.prepared(l.mint)[0].sent === 0, tries[0].error);
+    const png = Buffer.alloc(100); Buffer.from('89504e470d0a1a0a0000000d49484452', 'hex').copy(png); png.writeUInt32BE(9, 16); png.writeUInt32BE(9, 20); const files = raw.files; raw.files = 3e9; const full = await post('/picture', png), still = await m.prepare(ann, 'Late', C); raw.files = files; ok('with no room for pictures left, launching still works', /No room/.test(full.error) && still.transactions?.length === 3, still.error);
+    ok('a huge picture is refused', (await post('/picture', Buffer.concat([png, Buffer.alloc(800_000)]))).status === 413); }
+
+  // ---------------------------------------------------------------- the line breaks after signing
+  { const t = await m.build(ann, E, 'buy', '500000000'), signed = sign([t.transaction], ann), first = await post('/send', { transactions: signed }), n = app.store.count(E), mine = await m.held(ann, E), twice = await post('/send', { transactions: signed }); raw.built.clear(); const later = await post('/send', { transactions: signed });
+    ok('sent again it is the same trade, also after the server started again', first.signature && twice.signature === first.signature && later.signature === first.signature && later.tokens === first.tokens && app.store.count(E) === n && (await m.held(ann, E)) === mine, later.error); }
+  // it went through, but the phone slept. Its page sends the same one again when it is already too old, and the network then says "Blockhash not found", just as for one that never arrived
+  { const t = await m.build(ann, E, 'buy', '500000000'), signed = sign([t.transaction], ann), first = await post('/send', { transactions: signed }), mine = await m.held(ann, E), q = Connection.prototype, [sending, status, height] = [q.sendRawTransaction, q.getSignatureStatuses, c.getBlockHeight]; app.store.db.prepare('DELETE FROM trades WHERE signature = ?').run(first.signature);
+    q.sendRawTransaction = () => Promise.reject(new SendTransactionError({ action: 'simulate', signature: '', transactionMessage: 'Transaction simulation failed: Blockhash not found', logs: [] })); q.getSignatureStatuses = async function (this: Connection, list, o) { return o?.searchTransactionHistory ? status.call(this, list, o) : { context: { slot: 1 }, value: list.map(() => null) }; }; app.connection.getBlockHeight = async () => 1e12;
+    const later = await post('/send', { transactions: signed }); q.sendRawTransaction = sending; q.getSignatureStatuses = status; app.connection.getBlockHeight = height; ok('sent again a minute later, a trade that worked is never called "nothing was traded"', first.signature && later.signature === first.signature && later.tokens === first.tokens && (await m.held(ann, E)) === mine, later.error); }
+
+  // ---------------------------------------------------------------- many people look at the same coin
+  { const q = Connection.prototype, ask = q.getMultipleAccountsInfo; let n = 0; await nap(3100); q.getMultipleAccountsInfo = function (this: Connection, ...a: Any[]) { if (a[0].length > 6) n++; return (ask as Any).apply(this, a); } as Any; const many = await Promise.all(Array.from({ length: 40 }, (_, i) => post('/quote', { coin: K, side: 'buy', amount: String(1_000_000_000 + (i % 2) * 7) })));
+    const mine = await quote({ pools: (await loadRoute(c, app.store.route(K).map(x => x.ref), [])).pools, side: 'buy', amount: '1000000000' }); q.getMultipleAccountsInfo = ask; ok('forty people who look at one coin cost one look', n <= 3, `${n - 1} looks`); ok('and everybody sees the right price', many.every((r, i) => (i % 2 ? r.out !== mine.out : r.out === mine.out && r.minOut === mine.minOut)), mine.out); }
+  const p = Connection.prototype, sending = p.sendRawTransaction, height = app.connection.getBlockHeight, status = p.getSignatureStatuses, reading = p.getTransaction, late = () => new SendTransactionError({ action: 'simulate', signature: '', transactionMessage: 'Transaction simulation failed: Blockhash not found', logs: [] });
+  { let n = 0; p.sendRawTransaction = function (...a) { return n++ < 3 ? Promise.reject(late()) : sending.apply(this, a); }; const r = await m.trade(ann, E, 'buy', '500000000'); p.sendRawTransaction = sending; ok('a computer of the network that is behind is asked again', r.signature && n === 4, r.error); }
+  { p.sendRawTransaction = async () => 'x'; app.connection.getBlockHeight = async () => 1e12; p.getSignatureStatuses = async list => ({ context: { slot: 1 }, value: list.map(() => null) }); const t = Date.now(), r = await m.trade(ann, E, 'buy', '500000000'); p.sendRawTransaction = sending; app.connection.getBlockHeight = height; p.getSignatureStatuses = status; ok('a trade that never arrived is called that, soon', r.refused && /took too long.*Nothing was traded/.test(r.error) && Date.now() - t < 15_000, `${r.error} ${((Date.now() - t) / 1000).toFixed(0)} s`); }
+
+  // ---------------------------------------------------------------- a rush: reading who traded takes long, the prices must not wait for it
+  { await nap(1500); p.getTransaction = async function (this: Connection, ...a: Any[]) { await nap(2500); return (reading as Any).apply(this, a); } as Any; const go = async (i: number) => { const t = await m.build(bob, C, 'buy', String(200_000_000 + i)); return m.push(sign([t.transaction], bob)[0]); }; for (let i = 0; i < 5; i++) await go(i);
+    const before = app.watch.caps.get(C)!, t = Date.now(); await go(9); while (app.watch.caps.get(C) === before && Date.now() - t < 9000) await nap(50); const ms = Date.now() - t; p.getTransaction = reading; ok('a new price is on the site within two seconds', ms < 2500, `${ms} ms`); let n = 0; for (let i = 0; i < 60 && (n = app.store.trades(C, 40).filter(x => x.trader === who(bob) && +x.sol >= 200_000_000 && +x.sol < 200_000_010).length) < 6; i++) await nap(250); ok('and every trade is read in the end, once', n === 6, n); }
+} catch (x) { ok('stopped', false, x); } finally { await m.end(); }

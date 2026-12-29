@@ -1,0 +1,1 @@
+.roses { position: fixed; inset: 0; width: 100vw; height: 100vh; z-index: 0; pointer-events: none; opacity: 0; transition: opacity 0.9s; } .roses[data-on] { opacity: 1; }

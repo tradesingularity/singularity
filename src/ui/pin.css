@@ -1,0 +1,7 @@
+.pin { display: grid; grid-template-columns: auto auto minmax(0, 1fr) auto; align-items: center; gap: 22px 28px; margin: 0 var(--side) 44px; padding: 20px 0; border-top: 1px solid var(--gold); border-bottom: 1px solid #ffbf6633; }
+.pin img { width: 64px; height: 64px; object-fit: cover; } .pin .name p:first-child { display: flex; align-items: baseline; gap: 14px; } .pin b { font-size: 28px; font-weight: 400; font-stretch: 125%; letter-spacing: -0.03em; line-height: 1.2; color: var(--gold); }
+.pin .official { padding: 1px 8px 2px; background: var(--gold); color: #1b120b; font-size: 15px; line-height: 1.4; }
+.pin .ca { display: flex; align-items: baseline; justify-content: flex-end; gap: 18px; min-width: 0; } .pin code { min-width: 0; overflow-wrap: anywhere; font: inherit; font-size: 16px; color: var(--soft); } .pin .link { flex: none; min-height: 44px; }
+.coins.none .pin { justify-self: stretch; margin: 0 0 30px; } .coins.none .pin .act { margin: 0; }
+@media (max-width: 1180px) { .pin { grid-template-columns: auto minmax(0, 1fr) auto; } .pin .ca { grid-column: 1 / -1; grid-row: 2; justify-content: flex-start; } }
+@media (max-width: 860px) { .pin { grid-template-columns: auto minmax(0, 1fr); gap: 14px 16px; margin-bottom: 26px; } .pin .ca { flex-wrap: wrap; gap: 0 16px; } .pin .act { grid-column: 1 / -1; } .coins:not(.none) .pin { margin-top: 0; } }

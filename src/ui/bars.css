@@ -1,0 +1,2 @@
+.bars { display: grid; grid-template-columns: 26px 64px; height: 64px; font-style: normal; } .bars > span { display: grid; align-items: center; justify-items: end; padding: 1px 0; } .bars s { display: block; height: 4px; background: #efe9e038; } .bars s[data-gold='1'] { background: linear-gradient(90deg, #a35a12, var(--gold)); }
+.bars img { display: block; width: 64px; height: 64px; object-fit: cover; } .bars b { display: grid; place-items: center; width: 64px; height: 64px; background: #efe9e01a; color: var(--ink); font-size: 30px; font-stretch: 125%; }

@@ -1,0 +1,20 @@
+@font-face { font-family: 'Mona Sans'; src: url('/fonts/mona.woff2') format('woff2'); font-weight: 200 900; font-stretch: 75% 125%; font-display: swap; }
+@font-face { font-family: 'Mona Sans'; src: url('/fonts/mona-more.woff2') format('woff2'); font-weight: 200 900; font-stretch: 75% 125%; font-display: swap; unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF; }
+/* marble is the human, gold is the AI. Always */
+:root {
+  --page: #040201; --ink: #efe9e0; --text: #cfc4b6; --soft: #a79b8c; --gold: #ffbf66; --bright: #ffd998; --ember: #f29a2e; --bad: #ff9c74; --dark: #120a04; --line: #ffffff1f;
+  --side: 64px; --title: clamp(24px, 2.475vw, 40px); --giant: clamp(46px, 8.6vw, 140px);
+}
+* { box-sizing: border-box; margin: 0; } html { background: var(--page); color: var(--text); -webkit-text-size-adjust: 100%; } 
+body { font: 400 17px/1.55 'Mona Sans', 'Helvetica Neue', Arial, sans-serif; font-synthesis: none; -webkit-font-smoothing: antialiased; overflow-x: clip; }
+a { color: inherit; text-underline-offset: 0.25em; text-decoration-thickness: 1px; } button, input, select, textarea { font: inherit; color: inherit; letter-spacing: inherit; } button { touch-action: manipulation; }
+h1, h2, h3 { font-weight: 400; font-stretch: 125%; letter-spacing: -0.028em; color: var(--ink); } h2 { font-size: var(--title); line-height: 1.18; text-wrap: balance; } h3 { font-size: 20px; line-height: 1.25; } p { text-wrap: pretty; } b, strong, em { font-weight: inherit; font-style: normal; }
+/* the largest words of a page */
+.giant { font-size: var(--giant); line-height: 1; letter-spacing: -0.05em; font-weight: 400; font-stretch: 125%; }
+:focus-visible { outline: 2px solid var(--gold); outline-offset: 4px; }
+/* numbers that change every second don't jump: each digit has its own fixed place */ .ticks i { display: inline-block; width: 0.7em; text-align: center; font-style: normal; } .of-ai { color: var(--gold); } .of-human { color: var(--ink); }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+main { position: relative; z-index: 1; } main.page { min-height: 100svh; padding: 132px var(--side) 90px; }
+.quiet { font-size: 15px; color: var(--soft); }
+.link { background: none; border: 0; padding: 0; color: inherit; text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 0.25em; cursor: pointer; } .link:hover { color: var(--gold); }
+@media (max-width: 760px) { :root { --side: 22px; --title: clamp(24px, 6.6vw, 30px); } main.page { padding-top: 112px; padding-bottom: 60px; } }

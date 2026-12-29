@@ -1,0 +1,17 @@
+node_modules
+.next
+.venv
+__pycache__
+*.tsbuildinfo
+next-env.d.ts
+out
+.env*
+!.env.example
+!.env.live.example
+.DS_Store
+.vercel
+server/.practice
+server/data
+mind/hermes
+mind/run
+mind/home
