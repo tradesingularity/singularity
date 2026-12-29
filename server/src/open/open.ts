@@ -45,7 +45,7 @@ const paired = (ref: CoinRef) => ref.parent === CENTER_ID;
 
 export class Open {
   private o: Settings; private coins = new Map<string, Coin>(); private news: News[] = []; private loaded = 0; private changed = 0; private loading: Promise<void> | null = null;
-  private caps = new Map<string, number>(); private solUsd = 0; private solAt = 0; /** SOL for one $SNGL */ private center = 0; private within = new Map<string, number>(); private looked = 0; private looking: Promise<void> | null = null; private cost = { at: 0, sol: 0 };
+  private caps = new Map<string, number>(); private solUsd = 0; private solAt = 0; /** SOL for one $SNGL */ private center = 0; private raised: Center['raised'] = null; private centerAt = 0; private within = new Map<string, number>(); private looked = 0; private looking: Promise<void> | null = null; private cost = { at: 0, sol: 0 };
   private used = new Map<string, number[]>(); private shared = new Map<string, { until: number; pools: Promise<Pools> }>(); private sending = new Map<string, Promise<unknown>>(); private reading = new Map<string, { until: number; p: Promise<void> }>(); private making = new Set<string>(); private searched = 0;
   constructor(o: Settings) { this.o = o; }
 
@@ -67,8 +67,8 @@ export class Open {
   private async look() {
     if (Date.now() - this.looked < 4000 && this.solUsd) return;
     this.looking ??= (async () => {
-      const refs = [...this.coins.values()].map(c => c.ref), sol = Date.now() - this.solAt > 20_000 ? readWorth(this.o.connection, [], () => 0).then(w => { this.solUsd = w.solUsd; this.solAt = Date.now(); }) : null, middle = refs.some(paired) ? loadCenter(this.o.connection).then(c => { this.center = c.price; }, x => { if (!this.center) throw x; }) : null, prices = refs.length ? (async () => { await middle; return readPrices(this.o.connection, refs, this.center || null); })() : null;
-      const done = await Promise.allSettled([sol, prices]); if (prices && done[1].status === 'fulfilled') { let n = 0; for (const [mint, p] of (await prices)) if (p) { const old = this.within.get(mint), c = this.coins.get(mint); this.caps.set(mint, p.capSol); this.within.set(mint, p.inParent); if (c && old && Math.abs(p.inParent / old - 1) > 1e-6 && n++ < 3) void this.read(c); } } // somebody traded it, maybe on another site
+      const refs = [...this.coins.values()].map(c => c.ref), sol = Date.now() - this.solAt > 20_000 ? readWorth(this.o.connection, [], () => 0).then(w => { this.solUsd = w.solUsd; this.solAt = Date.now(); }) : null, needed = refs.some(paired), middle = needed || Date.now() - this.centerAt > 20_000 ? loadCenter(this.o.connection).then(c => { this.center = c.price; this.raised = c.raised; this.centerAt = Date.now(); }, x => { if (needed && !this.center) throw x; }) : null, prices = refs.length ? (async () => { await middle; return readPrices(this.o.connection, refs, this.center || null); })() : null;
+      const done = await Promise.allSettled([sol, prices, middle]); if (prices && done[1].status === 'fulfilled') { let n = 0; for (const [mint, p] of (await prices)) if (p) { const old = this.within.get(mint), c = this.coins.get(mint); this.caps.set(mint, p.capSol); this.within.set(mint, p.inParent); if (c && old && Math.abs(p.inParent / old - 1) > 1e-6 && n++ < 3) void this.read(c); } } // somebody traded it, maybe on another site
       if (done.some(d => d.status === 'rejected')) { console.error('Solana did not answer:', done.map(d => (d.status === 'rejected' ? String(d.reason).slice(0, 200) : '')).join(' ')); if (!this.solUsd) throw problem('Solana can’t be reached right now. Try again in a moment.', 503); } this.looked = Date.now();
     })().finally(() => { this.looking = null; }); await this.looking;
   }
@@ -80,14 +80,16 @@ export class Open {
       point: POINTS[card.chosen.point], steps, mission: card.chosen.mission, silent: card.chosen.silent, seen: c.at, left: null, share: { human: 100, ai: 0, singularity: 0 }, sold: false, purse: null, mind: 'off', words: '',
     };
   }
+  /** $SNGL itself, for its place on the Coins page. `cap` in SOL. */
+  private official() { return this.center ? { cap: Number((this.center * WHOLE).toPrecision(7)), raised: this.raised } : null; }
   /** Changes with every new coin, so a page knows when its list is old. */
   private version() { return `${this.coins.size} ${Math.max(0, ...[...this.coins.values()].map(c => c.at))}`; }
   private async state() {
     await this.list(); const [, launchSol] = await Promise.all([this.look(), this.launchSol()]);
-    return { fake: false, version: this.version(), center: null, solUsd: this.solUsd, startUsd: round(START_CAP_SOL * this.solUsd), launchSol, minutes: MINUTES, points: { early: POINTS.early, graduation: POINTS.graduation }, now: Date.now(), keeper: { sealed: 'off', code: '', model: '' }, held: { units: '0', usd: 0 }, coins: [...this.coins.values()].map(c => this.card(c)), trades: this.news.slice(0, 20), log: [] };
+    return { fake: false, version: this.version(), center: null, solUsd: this.solUsd, startUsd: round(START_CAP_SOL * this.solUsd), launchSol, minutes: MINUTES, points: { early: POINTS.early, graduation: POINTS.graduation }, now: Date.now(), keeper: { sealed: 'off', code: '', model: '' }, held: { units: '0', usd: 0 }, official: this.official(), coins: [...this.coins.values()].map(c => this.card(c)), trades: this.news.slice(0, 20), log: [] };
   }
   /** Only what moves. Pages ask for this again and again, so it is small. */
-  private async moves() { await this.list(); await this.look(); return { version: this.version(), solUsd: this.solUsd, caps: Object.fromEntries([...this.coins.keys()].flatMap(m => { const v = this.caps.get(m); return v === undefined ? [] : [[m, Number(v.toPrecision(7))]]; })), trades: this.news.slice(0, 20) }; }
+  private async moves() { await this.list(); await this.look(); return { version: this.version(), solUsd: this.solUsd, official: this.official(), caps: Object.fromEntries([...this.coins.keys()].flatMap(m => { const v = this.caps.get(m); return v === undefined ? [] : [[m, Number(v.toPrecision(7))]]; })), trades: this.news.slice(0, 20) }; }
 
   // ---------------------------------------------------------------- who traded
   /** Reads the new trades of one coin from Solana, at most every five seconds, and only one of us at a time. */

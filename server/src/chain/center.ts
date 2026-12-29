@@ -25,6 +25,7 @@ export const BANKS = [LAB_AUTH, SWAP_AUTH].map(String);
 export type Leg = { in: bigint; out: bigint; /** in lamports */ fee: bigint; /** SOL for one whole coin afterwards */ price: number };
 export type Center = {
   /** SOL for one whole coin */ price: number;
+  /** How much SOL the launchpad has collected, and how much it needs before the coin moves to its own pool. null once it has moved. */ raised: { sol: number; of: number } | null;
   /** How many of them these lamports buy. */ buy(lamports: bigint): Leg;
   /** How many lamports these units give. */ sell(units: bigint): Leg;
   /** Buys exactly `units` for `lamports` at most, or sells exactly `units` for `lamports` at least. */
@@ -60,7 +61,7 @@ function onCurve(f: Fixed, state: ReturnType<typeof LaunchpadPool.decode>, confi
   const fees = (s: { platformFee: BN; shareFee: BN; protocolFee: BN; creatorFee: BN }) => big(s.platformFee) + big(s.shareFee) + big(s.protocolFee) + big(s.creatorFee);
   const vault = (mint: PublicKey) => at(getPdaLaunchpadVaultId(LAB, LAB_POOL, mint)), tills = [at(getPdaPlatformVault(LAB, f.platform, NATIVE_MINT)), at(getPdaCreatorVault(LAB, f.creator, NATIVE_MINT))] as const;
   return {
-    price: price(),
+    price: price(), raised: { sol: Number(big(state.realB)) / 1e9, of: Number(big(state.totalFundRaisingB)) / 1e9 },
     buy(lamports) { const r = Curve.buyExactIn({ poolInfo: state, amountB: bn(lamports), ...rates }), out = big(r.amountA.amount), paid = big(r.amountB), fee = fees(r.splitFee); if (out <= 0n) throw new ChainError('This amount is too small to trade.'); return { in: paid, out, fee, price: price(out, paid - fee) }; },
     sell(units) { if (units > big(state.realA)) throw new ChainError('This trade is too large for the pool.'); const r = Curve.sellExactIn({ poolInfo: state, amountA: bn(units), ...rates }), out = big(r.amountB), fee = fees(r.splitFee); if (out <= 0n) throw new ChainError('This amount is too small to trade.'); return { in: units, out, fee, price: price(-units, -(out + fee)) }; },
     swap: o => (o.side === 'buy' ? buyExactOutInstruction : sellExactInInstruction)(LAB, o.owner, LAB_AUTH, f.config, f.platform, LAB_POOL, o.coins, o.sol, vault(CENTER), vault(NATIVE_MINT), CENTER, NATIVE_MINT, TOKEN_PROGRAM_ID, TOKEN_PROGRAM_ID, ...tills, bn(o.units), bn(o.lamports)),
@@ -81,7 +82,7 @@ function inPool(f: Fixed, infos: AccountInfo<Buffer>[]): Center {
   };
   const vaultCenter = A ? pool.vaultA : pool.vaultB, vaultSol = A ? pool.vaultB : pool.vaultA;
   return {
-    price: price(), buy: lamports => leg('buy', lamports), sell: units => leg('sell', units),
+    price: price(), raised: null, buy: lamports => leg('buy', lamports), sell: units => leg('sell', units),
     swap: o => (o.side === 'buy'
       ? makeSwapCpmmBaseOutInstruction(SWAP, o.owner, SWAP_AUTH, pool.configId, f.pool, o.sol, o.coins, vaultSol, vaultCenter, TOKEN_PROGRAM_ID, TOKEN_PROGRAM_ID, NATIVE_MINT, CENTER, pool.observationId, bn(o.lamports), bn(o.units))
       : makeSwapCpmmBaseInInstruction(SWAP, o.owner, SWAP_AUTH, pool.configId, f.pool, o.coins, o.sol, vaultCenter, vaultSol, TOKEN_PROGRAM_ID, TOKEN_PROGRAM_ID, CENTER, NATIVE_MINT, pool.observationId, bn(o.units), bn(o.lamports))),

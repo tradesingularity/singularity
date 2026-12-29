@@ -18,7 +18,9 @@ export type Kind = 'launch-born' | 'step' | 'crossed' | 'sold' | 'collect' | 'co
 /** One line in the log of a coin. */
 export type Entry = { id: string; coin: string; at: number; kind: Kind; text: string; why: string; cost: string | null; signature: string | null; seal?: string };
 export type News = { signature: string; coin: string; trader: string; side: 'buy' | 'sell'; sol: string; tokens: string; at: number };
-export type Market = { state: 'loading' | 'ready' | 'lost'; fake: boolean; center: string; minutes: number; startUsd: number; points: { early: number; graduation: number }; solUsd: number; /** what a launch costs in SOL */ launchSol: number; sealed: string; /** $SNGL in the wallets of the AIs */ held: { units: string; usd: number }; coins: Map<string, Coin>; news: News[]; log: Entry[] };
+/** $SNGL at Raydium. `cap` in SOL. `raised` is null once it has left the launchpad. */
+export type Official = { cap: number; raised: { sol: number; of: number } | null };
+export type Market = { official?: Official | null; state: 'loading' | 'ready' | 'lost'; fake: boolean; center: string; minutes: number; startUsd: number; points: { early: number; graduation: number }; solUsd: number; /** what a launch costs in SOL */ launchSol: number; sealed: string; /** $SNGL in the wallets of the AIs */ held: { units: string; usd: number }; coins: Map<string, Coin>; news: News[]; log: Entry[] };
 
 /** base units of a coin, for reading */
 export const amount = (units: string | bigint) => { const n = Number(units) / 1e6; return !n ? '0' : n >= 1e9 ? `${(n / 1e9).toFixed(2)}B` : n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1e3 ? `${(n / 1e3).toFixed(1)}K` : n >= 1 ? n.toFixed(1) : n.toFixed(4); };
@@ -40,8 +42,8 @@ export const ask = async <T,>(path: string, body?: unknown): Promise<T> => {
 };
 
 type Card = Omit<Coin, 'id' | 'sign' | 'usd' | 'picture' | 'keeper'> & { mint: string; ticker: string; picture: string; cap: number | null; keeper: string | null };
-type Moves = { version: string; solUsd: number; caps: Record<string, number>; trades: News[] };
-type State = { version?: string } & Pick<Market, 'fake' | 'minutes' | 'startUsd' | 'points' | 'solUsd' | 'launchSol' | 'held'> & { center: string | null; keeper: { sealed: string }; coins: Card[]; trades: News[]; log: Entry[] };
+type Moves = { version: string; solUsd: number; official?: Official | null; caps: Record<string, number>; trades: News[] };
+type State = { version?: string } & Pick<Market, 'fake' | 'minutes' | 'startUsd' | 'points' | 'solUsd' | 'launchSol' | 'held' | 'official'> & { center: string | null; keeper: { sealed: string }; coins: Card[]; trades: News[]; log: Entry[] };
 const RULES = { minutes: 10, launchSol: 0.11, startUsd: 2350, points: { early: 20_000, graduation: 50_000 } }, NONE = { units: '0', usd: 0 };
 /** Holds the market of this page. One line to the server brings the news of all coins. */
 class Wire {
@@ -60,7 +62,7 @@ class Wire {
     this.clock = window.setInterval(() => { if (!document.hidden && Date.now() - this.touched < 300_000) void this.move(); }, 8000);
   }
   private async move() {
-    if (this.now.state !== 'ready') return; try { const m = await ask<Moves>('/now'); if (m.version !== this.version) return void this.load(); for (const [mint, cap] of Object.entries(m.caps)) { const c = this.cards.get(mint); if (c) this.cards.set(mint, { ...c, cap }); } this.now = { ...this.now, solUsd: m.solUsd, news: m.trades }; this.build(); } catch { /* the next try comes in a few seconds */ }
+    if (this.now.state !== 'ready') return; try { const m = await ask<Moves>('/now'); if (m.version !== this.version) return void this.load(); for (const [mint, cap] of Object.entries(m.caps)) { const c = this.cards.get(mint); if (c) this.cards.set(mint, { ...c, cap }); } this.now = { ...this.now, solUsd: m.solUsd, official: m.official ?? this.now.official, news: m.trades }; this.build(); } catch { /* the next try comes in a few seconds */ }
   }
   private async load() {
     try { const { center, keeper, coins, trades, version = '', ...s } = await ask<State>('/state'); this.version = version; this.cards = new Map(coins.map((c) => [c.mint, c])); for (const [mint, x] of this.mine) if (x.until < Date.now() || this.cards.has(mint)) this.mine.delete(mint); else this.cards.set(mint, x.card); this.now = { ...this.now, ...s, state: 'ready', center: center ?? '', sealed: keeper.sealed, news: trades }; this.tries = 0; this.build(); }
